@@ -1,0 +1,81 @@
+name: AETHER QUANT v9 BACKTEST (no trading)
+
+# Replays bot.py's rules on past prices and writes a report. Started by hand
+# from the Actions tab. It places no orders: the Alpaca keys are used only to
+# read the historical news archive when "news" is on.
+
+on:
+  workflow_dispatch:
+    inputs:
+      news:
+        description: 'Use historical news (on) or technical rules only (off)'
+        type: choice
+        options: ['off', 'on']
+        default: 'off'
+      years:
+        description: 'Years to test when news is off'
+        default: '5'
+      news_years:
+        description: 'Years to test when news is on'
+        default: '1'
+      two_scan:
+        description: 'Two-scan check for stocks: same-day (closer to live) or prev-day (stricter)'
+        type: choice
+        options: ['same-day', 'prev-day']
+        default: 'same-day'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aether-quant-v9-backtest
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache FinBERT model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: ${{ runner.os }}-finbert-cache-v9
+
+      - name: Cache downloaded news and scores
+        uses: actions/cache@v4
+        with:
+          path: backtest_cache
+          key: backtest-cache-${{ github.run_id }}
+          restore-keys: backtest-cache-
+
+      - name: Install pinned dependencies
+        run: |
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.15.0" -r requirements-bot.txt
+
+      - name: Run backtest
+        env:
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+          NEWS: ${{ github.event.inputs.news }}
+          YEARS: ${{ github.event.inputs.years }}
+          NEWS_YEARS: ${{ github.event.inputs.news_years }}
+          TWO_SCAN: ${{ github.event.inputs.two_scan }}
+        run: |
+          python backtest/run.py --news "${NEWS:-off}" --years "${YEARS:-5}" \
+            --news-years "${NEWS_YEARS:-1}" --two-scan "${TWO_SCAN:-same-day}" --out backtest_output
+
+      - name: Save report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backtest-report
+          path: backtest_output
+          if-no-files-found: ignore
