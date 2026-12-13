@@ -1,0 +1,59 @@
+name: AETHER QUANT v9 TEST (separate paper account)
+
+# Started from outside by a cron-job.org job (every 30 minutes, at :05 and :35),
+# the same way as the frozen v8.8 bot. This repository holds only v9.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bot_mode:
+        description: 'Execution Mode (smart_cron, auto, intraday, crypto, all, core, momentum, discovery, mean_rev, small_cap, tail_hedge, commodities, defense, predator)'
+        required: false
+        default: 'smart_cron'
+
+# Read-only token for this job; the bot talks to Alpaca, Google and Discord with its own secrets.
+permissions:
+  contents: read
+
+concurrency:
+  group: aether-quant-v9-execution
+  cancel-in-progress: false
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache HuggingFace FinBERT Model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: ${{ runner.os }}-finbert-cache-v9
+
+      - name: Install pinned dependencies
+        run: |
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.15.0" -r requirements-bot.txt
+
+      - name: Run AETHER QUANT v9
+        env:
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+          ALPACA_ACCOUNT_NUMBER: ${{ secrets.ALPACA_ACCOUNT_NUMBER }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+          MANUAL_MODE: ${{ github.event.inputs.bot_mode }}
+        run: |
+          MODE="${MANUAL_MODE:-smart_cron}"
+          echo "Dispatching AETHER QUANT v9 -> Mode: $MODE"
+          python bot.py --mode "$MODE"
