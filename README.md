@@ -48,3 +48,14 @@ python -m pytest -q tests
 The tests replace Alpaca, Yahoo Finance, Google Sheets, Discord and FinBERT with fakes, so they need no keys and never trade. They also run automatically on every change (`.github/workflows/tests.yml`).
 
 What the tests cannot show: how Alpaca, Yahoo and Google behave live (for example the exact crypto price increments), and how FinBERT scores real headlines. The first live runs on the paper account are the check for that.
+
+## Backtest
+
+`backtest/` replays bot.py's own decision functions on past prices and reports, per engine, whether the rules made money after costs. Start it from the **Actions** tab: **AETHER QUANT v9 BACKTEST (no trading)**, then **Run workflow**. The report appears on the run's summary page and as the downloadable `backtest-report` (report, every simulated trade, equity curves).
+
+- **news off** (default): 5 years of stock engines on daily bars and about 2 years of crypto on hourly bars, with every FinBERT score at 0. Tests the technical rules alone. About 30 minutes.
+- **news on**: 1 year, with Alpaca's historical headlines scored by the same FinBERT model. The first run can take several hours; scores are cached, so a run that stops early can simply be started again.
+
+Covered: CORE, MOMENTUM, MEAN_REV, SMALL_CAP, COMMODITIES, DEFENSE, PREDATOR (daily) and CRYPTO (hourly), each in its own simulated $100,000 account. Not covered: DISCOVERY and TAIL_HEDGE. The report lists its other limits, the largest being that the stock lists were chosen in 2026 with hindsight.
+
+The replay replaces only `bot.yf` with a history that is cut off at the simulated time; tests check that changing later prices never changes an earlier decision.
