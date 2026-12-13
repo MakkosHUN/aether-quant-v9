@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+service_account.json
+.streamlit/secrets.toml
+.env
