@@ -1,0 +1,26 @@
+name: v9 offline tests
+
+# Runs the offline safety tests on every change. They use fake broker and market
+# data, need no secrets, and never place orders.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: pip install "pandas==3.1.2" "numpy==2.5.5" "pytest==8.4.2" "streamlit==1.56.0" "plotly==7.2.0"
+      - name: Run tests
+        run: python -m pytest -q tests
