@@ -1,0 +1,63 @@
+name: AETHER QUANT v10 OFFICIAL (CORE + COMMODITIES)
+
+# The official test record. Runs the frozen code in v10/ (see v10/FREEZE.md)
+# on its own paper account and spreadsheet. Started by its own cron-job.org
+# job at :05 and :35 each hour, like the v9 lab.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bot_mode:
+        description: 'Execution Mode (leave smart_cron)'
+        required: false
+        default: 'smart_cron'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aether-quant-v10-execution
+  cancel-in-progress: false
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: v10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache HuggingFace FinBERT Model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: ${{ runner.os }}-finbert-cache-v9
+
+      - name: Install pinned dependencies
+        run: |
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu "torch==2.15.0" -r requirements-bot.txt
+
+      - name: Run AETHER QUANT v10
+        env:
+          AQ_PROFILE: v10
+          APCA_API_KEY_ID: ${{ secrets.V10_APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.V10_APCA_API_SECRET_KEY }}
+          ALPACA_ACCOUNT_NUMBER: ${{ secrets.V10_ALPACA_ACCOUNT_NUMBER }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          GOOGLE_SHEET_ID: ${{ secrets.V10_GOOGLE_SHEET_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.V10_DISCORD_WEBHOOK_URL }}
+          DASHBOARD_URL: ${{ secrets.V10_DASHBOARD_URL }}
+          MANUAL_MODE: ${{ github.event.inputs.bot_mode }}
+        run: |
+          MODE="${MANUAL_MODE:-smart_cron}"
+          echo "Dispatching AETHER QUANT v10 -> Mode: $MODE"
+          python bot.py --mode "$MODE"
