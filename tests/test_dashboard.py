@@ -135,6 +135,12 @@ def test_wrong_account_disables_emergency_controls(app):
     at.sidebar.text_input[0].input(PASSWORD)
     at.sidebar.button[0].click().run()
     assert not at.exception, at.exception
-    assert "not the v9 account" in _all_text(at)
+    assert "not this dashboard's account" in _all_text(at)
     arm = [c for c in at.sidebar.checkbox if "Arm Emergency" in c.label]
     assert arm and arm[0].disabled
+
+
+def test_v10_dashboard_label_and_marker_check(app):
+    at = app({**BASE_SECRETS, "INSTANCE_TAG": "aether-quant-v10"}).run()
+    assert not at.exception, at.exception
+    assert "v10 OFFICIAL" in _all_text(at)

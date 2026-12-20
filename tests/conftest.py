@@ -77,6 +77,13 @@ class FakeWorksheet:
     def clear(self):
         self.rows = []
 
+    def update(self, range_name=None, values=None, **_):
+        import re
+        n = int(re.match(r"[A-Z]+(\d+)", range_name).group(1))
+        while len(self.rows) < n:
+            self.rows.append([])
+        self.rows[n - 1] = [str(c) for c in values[0]]
+
 
 class FakeSpreadsheet:
     def __init__(self, sheets):

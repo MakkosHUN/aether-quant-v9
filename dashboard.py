@@ -20,7 +20,7 @@ from google.oauth2.service_account import Credentials
 # 1. PAGE CONFIG & MILLION-DOLLAR OBSIDIAN QUANT CSS
 # =====================================================================
 st.set_page_config(
-    page_title="AETHER QUANT v9 TEST // separate paper account",
+    page_title="AETHER QUANT // paper trading",
     page_icon="💠",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -402,7 +402,10 @@ EXPECTED_ALPACA_ACCOUNT = str(get_secret("ALPACA_ACCOUNT_NUMBER", "")).strip()
 ADMIN_PASSWORD = str(get_secret("ADMIN_PASSWORD", "")).strip()
 BASE_URL = "https://paper-api.alpaca.markets"
 FROZEN_V88_REPO = "MakkosHUN/autotradingbot"
-V9_INSTANCE_TAG = "aether-quant-v9"
+# Which bot instance this dashboard shows: the v9 lab by default, or the v10
+# official record when its Streamlit Secrets set INSTANCE_TAG = "aether-quant-v10".
+V9_INSTANCE_TAG = str(get_secret("INSTANCE_TAG", "aether-quant-v9")).strip()
+DASH_LABEL = str(get_secret("DASHBOARD_LABEL", "v10 OFFICIAL" if V9_INSTANCE_TAG.endswith("v10") else "v9 TEST")).strip()
 
 # v9 (S2): admin controls need a password kept in Streamlit Secrets
 # (ADMIN_PASSWORD). It is typed into the sidebar, never put in the page
@@ -496,16 +499,16 @@ def _check_isolation():
             try:
                 acct_no = str(getattr(api.get_account(), "account_number", "") or "")
                 if acct_no != EXPECTED_ALPACA_ACCOUNT:
-                    problems.append(f"Alpaca keys belong to account ...{acct_no[-4:]}, not the v9 account ...{EXPECTED_ALPACA_ACCOUNT[-4:]}.")
+                    problems.append(f"Alpaca keys belong to account ...{acct_no[-4:]}, not this dashboard's account ...{EXPECTED_ALPACA_ACCOUNT[-4:]}.")
             except Exception as e:
                 problems.append(f"Could not confirm the Alpaca account ({type(e).__name__}).")
     if spreadsheet is not None:
         try:
             marker = spreadsheet.worksheet("Instance").get_all_values()
             if not marker or len(marker[0]) < 2 or marker[0][1].strip() != V9_INSTANCE_TAG:
-                problems.append("The spreadsheet's Instance marker is not the v9 one.")
+                problems.append(f"The spreadsheet's Instance marker is not '{V9_INSTANCE_TAG}'.")
         except Exception:
-            problems.append("The spreadsheet has no v9 Instance marker yet (the bot adds it on its first run).")
+            problems.append("The spreadsheet has no Instance marker yet (the bot adds it on its first run).")
     return problems
 
 ISOLATION_PROBLEMS = _check_isolation()
@@ -541,7 +544,7 @@ def fetch_engine_config():
 
 def save_engine_config_to_sheet(updated_cfg):
     # v9 (A1): settings are fixed in bot.py; the sheet copy is read-only.
-    st.info("Engine settings are fixed in bot.py for the v9 test. Change them with a code commit.")
+    st.info("Engine settings are fixed in bot.py. Change them with a code commit.")
     return False
     try:
         ws = spreadsheet.worksheet("Engine Config")
@@ -1152,7 +1155,7 @@ if "discord_cmd" in st.query_params:
         eq_s = acct_snap.get("equity", 0.0)
         open_s = sum(p["unrealized_pl"] for p in pos_snap)
         snap_msg = (
-            f"🧪 **[v9 TEST]** 📊 **Snapshot**\n"
+            f"**[{DASH_LABEL}]** 📊 **Snapshot**\n"
             f"💰 **Net Equity:** `${eq_s:,.2f}` | 📈 **Open P/L:** `${open_s:+,.2f}` ({len(pos_snap)} active positions)"
         )
         requests.post(DISCORD_WEBHOOK_SECRET, json={"content": snap_msg}, timeout=5)
@@ -1164,7 +1167,7 @@ if "discord_cmd" in st.query_params:
 # 5. SIDEBAR TELEMETRY, 10-ENGINE DISPATCH & PRECISION ORDER DESK
 # =====================================================================
 with st.sidebar:
-    st.markdown("### 🧪 AETHER QUANT `v9 TEST`")
+    st.markdown(f"### AETHER QUANT `{DASH_LABEL}`")
     st.caption("Separate paper account • settings fixed in code • runs beside the frozen v8.8")
     for _p in ISOLATION_PROBLEMS:
         st.error(_p)
@@ -1871,7 +1874,7 @@ def render_live_terminal():
         <div class="brand-cluster">
             <div class="brand-orb"></div>
             <div>
-                <div class="brand-title">AETHER QUANT <span class="brand-version">v9 TEST · SEPARATE PAPER ACCOUNT</span></div>
+                <div class="brand-title">AETHER QUANT <span class="brand-version">{DASH_LABEL} · PAPER ACCOUNT</span></div>
                 <div class="brand-sub">10-Engine Multi-Asset Pod • Multi-Timeframe Persistence • Safe-Haven VIX Unlock • No-Churn Hedge • Multi-Expiry BS GEX • 10k Monte Carlo</div>
             </div>
         </div>

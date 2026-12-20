@@ -59,3 +59,18 @@ What the tests cannot show: how Alpaca, Yahoo and Google behave live (for exampl
 Covered: CORE, MOMENTUM, MEAN_REV, SMALL_CAP, COMMODITIES, DEFENSE, PREDATOR (daily) and CRYPTO (hourly), each in its own simulated $100,000 account. Not covered: DISCOVERY and TAIL_HEDGE. The report lists its other limits, the largest being that the stock lists were chosen in 2026 with hindsight.
 
 The replay replaces only `bot.yf` with a history that is cut off at the simulated time; tests check that changing later prices never changes an earlier decision.
+
+## Two instances: v9 lab and v10 official
+
+| | v9 lab | v10 official |
+| --- | --- | --- |
+| Purpose | Research: keeps all 10 engines running to collect data | The track record shown to investors |
+| Code | `bot.py` (may change) | `v10/bot.py`, frozen; see `v10/FREEZE.md` |
+| Engines | All 10 | CORE and COMMODITIES, the only engines profitable in both backtests |
+| Workflow | `schedule.yml` | `v10.yml` with `AQ_PROFILE=v10` |
+| Secrets | `APCA_…`, `ALPACA_ACCOUNT_NUMBER`, `GOOGLE_SHEET_ID`, `DISCORD_WEBHOOK_URL` | the same names with a `V10_` prefix; `GOOGLE_CREDENTIALS` is shared |
+| Records | its own spreadsheet, marker `aether-quant-v9` | its own spreadsheet, marker `aether-quant-v10` |
+
+Both write a **Daily Performance** sheet: one row per trading day with equity, daily and cumulative return, SPY, alpha and drawdown, overwritten by each run until 16:30 New York time so the last run leaves the closing values.
+
+A dashboard for v10 is the same `dashboard.py` with the v10 values in its Streamlit Secrets plus `INSTANCE_TAG = "aether-quant-v10"`.

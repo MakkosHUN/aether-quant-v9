@@ -29,10 +29,23 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 #    spreadsheet or trade v8.8's Alpaca account, so both are checked on
 #    every run before anything is traded or written.
 # =====================================================================
-BOT_VERSION = "v9.0-test"
-INSTANCE_TAG = "aether-quant-v9"
-ORDER_PREFIX = "v9"
-DISCORD_PREFIX = "🧪 **[v9 TEST]** "
+# AQ_PROFILE (set in the workflow file, so it is part of the code history)
+# picks the instance: "lab" = the v9 research lab with all engines,
+# "v10" = the official two-engine record.
+PROFILES = {
+    "lab": {"version": "v9.0-test", "instance": "aether-quant-v9", "prefix": "v9",
+            "discord": "🧪 **[v9 TEST]** ", "engines": None},
+    "v10": {"version": "v10.0", "instance": "aether-quant-v10", "prefix": "v10",
+            "discord": "📈 **[v10 OFFICIAL]** ", "engines": {"CORE", "COMMODITIES"}},
+}
+AQ_PROFILE = os.environ.get("AQ_PROFILE", "lab").strip().lower() or "lab"
+if AQ_PROFILE not in PROFILES:
+    raise SystemExit(f"Unknown AQ_PROFILE '{AQ_PROFILE}'. Use one of: {', '.join(PROFILES)}")
+_PROFILE = PROFILES[AQ_PROFILE]
+BOT_VERSION = _PROFILE["version"]
+INSTANCE_TAG = _PROFILE["instance"]
+ORDER_PREFIX = _PROFILE["prefix"]
+DISCORD_PREFIX = _PROFILE["discord"]
 
 # Worksheets the v8.8 bot keeps. If a spreadsheet already has any of them and
 # no v9 "Instance" marker, it is v8.8's ledger and v9 refuses to touch it.
@@ -164,6 +177,8 @@ def get_or_create_worksheet(sh, title, headers):
 LOG_HEADERS = ["Timestamp", "Ticker", "FinBERT Score", "Decision", "Action Taken", "Position Status"]
 CLOSED_HEADERS = ["Closed At (UTC)", "Ticker", "Qty", "Exit Type", "Fill Price", "Order ID", "Engine", "Entry Price", "Realized P/L ($)", "Return (%)"]
 SLIPPAGE_HEADERS = ["Timestamp (UTC)", "Ticker", "Side", "Order Type", "Ref Price", "Fill Price", "Slippage (bps)", "Qty", "Engine", "Order ID", "Method"]
+PERF_HEADERS = ["Date (NY)", "Equity ($)", "Daily Return (%)", "Cum. Return (%)", "SPY Close ($)", "SPY Daily (%)",
+                "SPY Cum. (%)", "Alpha (pts)", "Peak Equity ($)", "Drawdown (%)", "Invested (%)", "Open Positions", "Updated (UTC)"]
 INTENT_HEADERS = ["Timestamp (UTC)", "Client Order ID", "Order ID", "Ticker", "Side", "Type", "Engine", "Reason", "Decision Price", "Arrival Bid", "Arrival Ask", "Arrival Mid", "Qty"]
 CONFIG_HEADERS = ["Engine", "Enabled", "Base_Cap_Pct", "Risk_Bps", "Description"]
 
@@ -171,7 +186,7 @@ spreadsheet = None
 core_sheet = momentum_sheet = crypto_sheet = discovery_sheet = None
 mean_rev_sheet = small_cap_sheet = commodities_sheet = defense_sheet = None
 tail_hedge_sheet = predator_sheet = closed_sheet = slippage_sheet = None
-intent_sheet = config_sheet = None
+intent_sheet = config_sheet = perf_sheet = None
 
 
 def setup_spreadsheet():
@@ -179,7 +194,7 @@ def setup_spreadsheet():
     Any failure stops the run: v9 does not trade without records."""
     global spreadsheet, core_sheet, momentum_sheet, crypto_sheet, discovery_sheet
     global mean_rev_sheet, small_cap_sheet, commodities_sheet, defense_sheet
-    global tail_hedge_sheet, predator_sheet, closed_sheet, slippage_sheet, intent_sheet, config_sheet
+    global tail_hedge_sheet, predator_sheet, closed_sheet, slippage_sheet, intent_sheet, config_sheet, perf_sheet
     try:
         sh = open_spreadsheet()
     except FatalSetupError:
@@ -207,6 +222,7 @@ def setup_spreadsheet():
     slippage_sheet = get_or_create_worksheet(sh, "Slippage Audit", SLIPPAGE_HEADERS)
     intent_sheet = get_or_create_worksheet(sh, "Order Intents", INTENT_HEADERS)
     config_sheet = get_or_create_worksheet(sh, "Engine Config", CONFIG_HEADERS)
+    perf_sheet = get_or_create_worksheet(sh, "Daily Performance", PERF_HEADERS)
     return sh
 
 # =====================================================================
@@ -263,6 +279,10 @@ DEFAULT_ENGINE_CONFIG = {
     "DEFENSE":     {"enabled": True, "cap": 0.10, "risk_bps": 0.0035, "desc": "Aerospace & Defense Safe Haven"},
     "PREDATOR":    {"enabled": True, "cap": 0.15, "risk_bps": 0.0050, "desc": "Engine 8: Retail Stop-Loss & Liquidity Flush Trapper"}
 }
+if _PROFILE["engines"] is not None:
+    # v10: only the engines that held up in both backtests trade; caps and risk are unchanged.
+    for _eng, _cfg in DEFAULT_ENGINE_CONFIG.items():
+        _cfg["enabled"] = _eng in _PROFILE["engines"]
 
 def load_or_init_engine_config():
     """v9: engine settings are fixed in this file (DEFAULT_ENGINE_CONFIG), so any
@@ -292,6 +312,67 @@ def load_or_init_engine_config():
 # symbol's pool (R3).
 # ---------------------------------------------------------------------
 POSITION_ENGINE = {}
+
+def _pct(x):
+    return f"{x * 100:+.2f}"
+
+def update_daily_performance(account, now_ny=None):
+    """Writes one row per trading day to "Daily Performance": equity, SPY, alpha
+    and drawdown. Each run during the session (and up to 16:30 New York time)
+    overwrites today's row, so the day's last run leaves the closing values.
+    Never stops a run: any problem is only logged."""
+    if not perf_sheet:
+        return None
+    try:
+        now_ny = now_ny or datetime.now(ZoneInfo("America/New_York"))
+        minutes = now_ny.hour * 60 + now_ny.minute
+        if not (9 * 60 + 30 <= minutes <= 16 * 60 + 30):
+            return None
+        today = now_ny.date().isoformat()
+        if not api.get_calendar(start=today, end=today):
+            return None                                   # weekend or market holiday
+        equity = float(account.equity)
+        last_equity = float(getattr(account, "last_equity", equity) or equity)
+        positions = api.list_positions()
+        invested = sum(float(p.market_value) for p in positions)
+
+        spy = yf.Ticker("SPY").history(period="5d").dropna(subset=["Close"])
+        if len(spy) < 2:
+            return None
+        spy_dates = [pd.Timestamp(d).date().isoformat() for d in spy.index]
+        if spy_dates[-1] == today:
+            spy_close, spy_prev = float(spy["Close"].iloc[-1]), float(spy["Close"].iloc[-2])
+        else:
+            spy_close = spy_prev = float(spy["Close"].iloc[-1])
+
+        rows = perf_sheet.get_all_values()
+        data = [r for r in rows[1:] if r and r[0]]
+        prev = [r for r in data if r[0] < today]
+        num = lambda v: float(str(v).replace("$", "").replace(",", "").replace("+", "") or 0)
+        if prev:
+            p = prev[-1]
+            prev_equity, prev_spy_cum, prev_peak = num(p[1]), num(p[6]) / 100, num(p[8])
+        else:
+            prev_equity, prev_spy_cum, prev_peak = last_equity, 0.0, START_EQUITY
+        daily = equity / prev_equity - 1 if prev_equity > 0 else 0.0
+        spy_daily = spy_close / spy_prev - 1 if spy_prev > 0 else 0.0
+        cum = equity / START_EQUITY - 1
+        spy_cum = (1 + prev_spy_cum) * (1 + spy_daily) - 1
+        peak = max(prev_peak, equity)
+        row = [today, f"{equity:.2f}", _pct(daily), _pct(cum), f"{spy_close:.2f}", _pct(spy_daily), _pct(spy_cum),
+               f"{(cum - spy_cum) * 100:+.2f}", f"{peak:.2f}", _pct(equity / peak - 1),
+               f"{invested / equity * 100:.1f}" if equity > 0 else "0.0", str(len(positions)),
+               datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")]
+        existing = [i for i, r in enumerate(rows) if r and r[0] == today]
+        if existing:
+            n = existing[-1] + 1
+            perf_sheet.update(range_name=f"A{n}:M{n}", values=[row])
+        else:
+            perf_sheet.append_row(row)
+        return row
+    except Exception as e:
+        logging.warning(f"Daily performance update skipped: {e}")
+        return None
 
 def make_client_order_id(engine, symbol, purpose=""):
     sym = str(symbol).replace("/", "")
@@ -2821,6 +2902,7 @@ def run_bot(mode="auto"):
         setup_spreadsheet()
     load_intent_map()
     EXITED_THIS_RUN.clear()
+    update_daily_performance(account)
 
     is_nyse_open = bool(clock.is_open)
     ny_now = datetime.now(ZoneInfo("America/New_York"))
@@ -3228,6 +3310,6 @@ if __name__ == "__main__":
     try:
         _main_mode(args.mode)
     except FatalSetupError as e:
-        logging.error(f"v9 STOPPED: {e}")
+        logging.error(f"{ORDER_PREFIX} STOPPED: {e}")
         send_discord_alert(f"❌ **Run stopped before trading:** {e}")
         sys.exit(1)
