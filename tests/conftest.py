@@ -31,10 +31,17 @@ def _fake_module(name, **attrs):
     return m
 
 
+class FakeAPIError(Exception):
+    """Stands in for gspread.exceptions.APIError: carries an HTTP status."""
+    def __init__(self, status_code, message="error"):
+        super().__init__(f"APIError: [{status_code}]: {message}")
+        self.response = NS(status_code=status_code)
+
+
 def _install_fakes():
     _fake_module("alpaca_trade_api", REST=Anything)
     _fake_module("yfinance")
-    _fake_module("gspread", authorize=Anything())
+    _fake_module("gspread", authorize=Anything(), exceptions=NS(APIError=FakeAPIError))
     try:  # keep the real "google" namespace if present (Streamlit needs google.protobuf)
         import google  # noqa: F401
     except ImportError:
