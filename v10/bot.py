@@ -189,9 +189,50 @@ tail_hedge_sheet = predator_sheet = closed_sheet = slippage_sheet = None
 intent_sheet = config_sheet = perf_sheet = None
 
 
+SHEETS_RETRY_WAITS = (20, 60)  # seconds to wait before the 2nd and 3rd attempt
+_TRANSIENT_HTTP = {429, 500, 502, 503, 504}
+
+
+def _is_transient_sheets_error(exc):
+    """True for Google outages and rate limits (HTTP 429/5xx) and network
+    drops, which usually clear within seconds. Wrong spreadsheet, missing
+    credentials and other setup errors are never retried."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, gspread.exceptions.APIError):
+            code = getattr(getattr(exc, "response", None), "status_code", None)
+            if code is None:
+                code = getattr(exc, "code", None)
+            try:
+                return int(code) in _TRANSIENT_HTTP
+            except (TypeError, ValueError):
+                return False
+        if isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def setup_spreadsheet():
-    """Opens and verifies the v9 spreadsheet, then creates its worksheets.
-    Any failure stops the run: v9 does not trade without records."""
+    """Opens and verifies the v9 spreadsheet. A temporary Google outage is
+    retried twice (after 20 s and 60 s); anything else, or a third failure,
+    stops the run: v9 does not trade without records."""
+    for attempt in range(len(SHEETS_RETRY_WAITS) + 1):
+        try:
+            return _setup_spreadsheet_once()
+        except Exception as e:
+            if attempt < len(SHEETS_RETRY_WAITS) and _is_transient_sheets_error(e):
+                wait = SHEETS_RETRY_WAITS[attempt]
+                logging.warning(f"Google Sheets temporarily unavailable ({type(e).__name__}: {e}); "
+                                f"trying again in {wait} s (attempt {attempt + 2} of {len(SHEETS_RETRY_WAITS) + 1}).")
+                time.sleep(wait)
+                continue
+            raise
+
+
+def _setup_spreadsheet_once():
+    """Opens and verifies the v9 spreadsheet, then creates its worksheets."""
     global spreadsheet, core_sheet, momentum_sheet, crypto_sheet, discovery_sheet
     global mean_rev_sheet, small_cap_sheet, commodities_sheet, defense_sheet
     global tail_hedge_sheet, predator_sheet, closed_sheet, slippage_sheet, intent_sheet, config_sheet, perf_sheet
@@ -200,13 +241,13 @@ def setup_spreadsheet():
     except FatalSetupError:
         raise
     except Exception as e:
-        raise FatalSetupError(f"Google Sheets connection failed: {type(e).__name__}: {e}")
+        raise FatalSetupError(f"Google Sheets connection failed: {type(e).__name__}: {e}") from e
     try:
         verify_sheet_instance(sh)
     except FatalSetupError:
         raise
     except Exception as e:
-        raise FatalSetupError(f"Could not check the spreadsheet: {type(e).__name__}: {e}")
+        raise FatalSetupError(f"Could not check the spreadsheet: {type(e).__name__}: {e}") from e
     spreadsheet = sh
     core_sheet = get_or_create_worksheet(sh, "Core Log", LOG_HEADERS)
     momentum_sheet = get_or_create_worksheet(sh, "Momentum Log", LOG_HEADERS)
